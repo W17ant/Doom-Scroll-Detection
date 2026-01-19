@@ -130,15 +130,7 @@ Instead of complex 3D pose estimation (which can be jittery), this app uses a si
 3. During calibration, we record your "neutral" nose position
 4. When your nose drops below the threshold, you're "looking down"
 
-```
-Neutral (looking at monitor):     Looking down (at phone):
-
-        o   o                             o   o
-          |                                 |
-          *  <-- nose here                  |
-         ___                                *  <-- nose lower
-                                           ___
-```
+![Head pose detection comparison](demo.jpeg)
 
 ### Phone Detection
 

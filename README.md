@@ -133,10 +133,11 @@ Instead of complex 3D pose estimation (which can be jittery), this app uses a si
 ```
 Neutral (looking at monitor):     Looking down (at phone):
 
-    👁️  👁️                            👁️  👁️
-      👃   ← nose here                   |
-      👄                                 👃  ← nose lower
-                                         👄
+        o   o                             o   o
+          |                                 |
+          *  <-- nose here                  |
+         ___                                *  <-- nose lower
+                                           ___
 ```
 
 ### Phone Detection

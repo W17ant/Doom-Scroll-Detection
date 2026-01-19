@@ -1,0 +1,309 @@
+<!--
+###########################################################
+###   DOOM SCROLL DETECTOR - Tutorial                   ###
+###   Antony O'Neill | AOneill.co.uk                    ###
+###   Last Updated: 19-01-2026                          ###
+###########################################################
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doom Scroll Detector - Tutorial</title>
+    <!-- ===== Fonts ===== -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        /* ===== Base ===== */
+        body {
+            font-family: 'JetBrains Mono', monospace;
+            background: #0d1117;
+            color: #c9d1d9;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 2rem;
+            line-height: 1.7;
+        }
+
+        /* ===== Typography ===== */
+        h1 {
+            color: #f0f6fc;
+            border-bottom: 1px solid #30363d;
+            padding-bottom: 0.5rem;
+        }
+
+        h2 {
+            color: #f0f6fc;
+            margin-top: 2.5rem;
+            border-bottom: 1px solid #30363d;
+            padding-bottom: 0.3rem;
+        }
+
+        h3 {
+            color: #58a6ff;
+            margin-top: 1.5rem;
+        }
+
+        a {
+            color: #58a6ff;
+        }
+
+        p {
+            margin: 1rem 0;
+        }
+
+        /* ===== Code ===== */
+        code {
+            background: #161b22;
+            padding: 0.2rem 0.4rem;
+            border-radius: 4px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background: #161b22;
+            border: 1px solid #30363d;
+            border-radius: 6px;
+            padding: 1rem;
+            overflow-x: auto;
+            font-size: 0.85rem;
+        }
+
+        pre code {
+            background: none;
+            padding: 0;
+        }
+
+        /* ===== Lists ===== */
+        ul, ol {
+            margin: 1rem 0;
+            padding-left: 1.5rem;
+        }
+
+        li {
+            margin: 0.5rem 0;
+        }
+
+        /* ===== Tables ===== */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 1rem 0;
+        }
+
+        th, td {
+            padding: 0.6rem;
+            border: 1px solid #30363d;
+            text-align: left;
+        }
+
+        th {
+            background: #161b22;
+        }
+
+        /* ===== Blockquote (for notes) ===== */
+        blockquote {
+            border-left: 3px solid #58a6ff;
+            margin: 1rem 0;
+            padding: 0.5rem 1rem;
+            background: #161b22;
+        }
+
+        /* ===== Header ===== */
+        .header {
+            margin-bottom: 2rem;
+        }
+
+        .header p {
+            color: #8b949e;
+            margin: 0.3rem 0;
+        }
+
+        /* ===== Footer ===== */
+        footer {
+            margin-top: 3rem;
+            padding-top: 1rem;
+            border-top: 1px solid #30363d;
+            color: #8b949e;
+            font-size: 0.9rem;
+        }
+
+        footer a {
+            color: #8b949e;
+        }
+
+        /* ===== Kbd (keyboard keys) ===== */
+        kbd {
+            background: #21262d;
+            border: 1px solid #30363d;
+            border-radius: 3px;
+            padding: 0.1rem 0.4rem;
+            font-family: inherit;
+            font-size: 0.85em;
+        }
+
+        /* ===== Icons ===== */
+        .fa-solid, .fa-brands {
+            margin-right: 0.5rem;
+            color: #58a6ff;
+        }
+
+        h2 .fa-solid {
+            font-size: 0.85em;
+        }
+    </style>
+</head>
+<body>
+
+<div class="header">
+    <h1>Doom Scroll Detector</h1>
+    <p>A webcam-based tool that catches you doom scrolling and tells you to stop.</p>
+    <p>By <a href="https://aoneill.co.uk">Antony O'Neill</a></p>
+</div>
+
+<h2><i class="fa-solid fa-circle-info"></i>What is this?</h2>
+
+<p>It's a Python app that watches you through your webcam. When it spots you looking down at your phone for too long, it nags you with escalating warnings until you put it down.</p>
+
+<p>Uses MediaPipe for face/hand tracking and YOLOv8 for phone detection.</p>
+
+
+<h2><i class="fa-solid fa-rocket"></i>Quick Start</h2>
+
+<pre><code># Create a virtual environment (you'll need Python 3.11)
+python3 -m venv venv
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Run it
+python doom_scroll_detector.py</code></pre>
+
+<p>When it opens, look at your monitor and press <kbd>SPACE</kbd> to calibrate. That tells it what "not doom scrolling" looks like for you.</p>
+
+
+<h2><i class="fa-solid fa-keyboard"></i>Controls</h2>
+
+<table>
+    <tr><th>Key</th><th>What it does</th></tr>
+    <tr><td><kbd>SPACE</kbd></td><td>Calibrate your neutral position</td></tr>
+    <tr><td><kbd>s</kbd></td><td>Toggle sound on/off</td></tr>
+    <tr><td><kbd>c</kbd></td><td>Recalibrate</td></tr>
+    <tr><td><kbd>r</kbd></td><td>Reset the warning timer</td></tr>
+    <tr><td><kbd>q</kbd></td><td>Quit</td></tr>
+</table>
+
+
+<h2><i class="fa-solid fa-gear"></i>How Detection Works</h2>
+
+<h3>Head Tracking</h3>
+
+<p>MediaPipe gives us 468 face landmarks. Rather than doing complex 3D pose estimation (which is jittery), we just track where your nose is vertically. During calibration, it records your nose position when you're looking at the monitor. When your nose drops below that baseline by a certain threshold, you're "looking down".</p>
+
+<pre><code># Simplified version of what's happening
+tilt_diff = current_nose_y - calibrated_nose_y
+looking_down = tilt_diff > TILT_THRESHOLD</code></pre>
+
+<p>We smooth the values with an exponential moving average so it doesn't flicker constantly.</p>
+
+
+<h3>Phone Detection</h3>
+
+<p>Two methods running together:</p>
+
+<ol>
+    <li><strong>YOLO</strong> - Actually looks for phones in the frame. High confidence, triggers on its own.</li>
+    <li><strong>Hand grip detection</strong> - Checks if your hand is in a "holding phone" position. Only triggers if you're also looking down (otherwise it'd fire when you're holding a mug or typing).</li>
+</ol>
+
+<pre><code># The logic
+if yolo_sees_phone:
+    phone_detected = True
+elif hand_grip_detected and looking_down:
+    phone_detected = True  # confirmed by posture</code></pre>
+
+
+<h3>Hysteresis</h3>
+
+<p>To stop the warnings flickering on and off, we use frame buffers. Detection needs N consecutive positive frames to trigger, and N consecutive negative frames to clear. Makes everything smoother.</p>
+
+
+<h2><i class="fa-solid fa-triangle-exclamation"></i>Warning Levels</h2>
+
+<table>
+    <tr><th>Level</th><th>When</th><th>What happens</th></tr>
+    <tr><td>OK</td><td>Normal</td><td>Green bar, nothing</td></tr>
+    <tr><td>Attention</td><td>10 seconds</td><td>Yellow bar + soft chime</td></tr>
+    <tr><td>Warning</td><td>25 seconds</td><td>Orange bar + alert tone</td></tr>
+    <tr><td>Urgent</td><td>40 seconds</td><td>Flashing red + loud sound</td></tr>
+</table>
+
+
+<h2><i class="fa-solid fa-sliders"></i>Configuration</h2>
+
+<p>Edit these at the top of <code>doom_scroll_detector.py</code>:</p>
+
+<pre><code>TILT_THRESHOLD = 0.08       # How far your head needs to drop (lower = more sensitive)
+WARNING_DELAY_SECONDS = 10  # Seconds before first warning
+ESCALATION_SECONDS = 15     # Time between warning levels
+FRAME_BUFFER = 15           # Higher = more stable, less responsive</code></pre>
+
+<blockquote>
+    <strong>Tip:</strong> If you're getting false positives, bump up <code>TILT_THRESHOLD</code> to 0.10 or 0.12. If it's not catching you, lower it to 0.05.
+</blockquote>
+
+
+<h2><i class="fa-solid fa-wrench"></i>Troubleshooting</h2>
+
+<table>
+    <tr><th>Problem</th><th>Fix</th></tr>
+    <tr><td><code>python: command not found</code></td><td>Use <code>python3</code></td></tr>
+    <tr><td><code>externally-managed-environment</code></td><td>Create a venv first</td></tr>
+    <tr><td>MediaPipe <code>solutions</code> error</td><td>You need Python 3.11 (not 3.13+)</td></tr>
+    <tr><td>Webcam won't open</td><td>Check camera permissions in System Settings</td></tr>
+    <tr><td>Too many false alarms</td><td>Increase <code>TILT_THRESHOLD</code></td></tr>
+</table>
+
+
+<h2><i class="fa-solid fa-layer-group"></i>Tech Stack</h2>
+
+<ul>
+    <li><i class="fa-solid fa-video"></i><strong>OpenCV</strong> - webcam capture and UI</li>
+    <li><i class="fa-solid fa-face-smile"></i><strong>MediaPipe</strong> - face mesh (468 points) and hand tracking (21 joints)</li>
+    <li><i class="fa-solid fa-mobile-screen"></i><strong>YOLOv8</strong> - phone detection</li>
+    <li><i class="fa-solid fa-calculator"></i><strong>NumPy</strong> - maths</li>
+</ul>
+
+
+<h2><i class="fa-solid fa-lightbulb"></i>What I Learned</h2>
+
+<p>Building this was a good exercise in:</p>
+
+<ul>
+    <li>Landmark detection vs object detection (different tools for different jobs)</li>
+    <li>Why smoothing matters - raw ML output is noisy</li>
+    <li>Hysteresis for state machines - prevents flickering</li>
+    <li>Sensor fusion - combining multiple signals for better accuracy</li>
+</ul>
+
+
+<h2><i class="fa-solid fa-link"></i>Links</h2>
+
+<ul>
+    <li><i class="fa-brands fa-github"></i><a href="https://github.com/google-ai-edge/mediapipe/blob/master/docs/solutions/face_mesh.md">MediaPipe Face Mesh</a></li>
+    <li><i class="fa-brands fa-github"></i><a href="https://github.com/google-ai-edge/mediapipe/blob/master/docs/solutions/hands.md">MediaPipe Hands</a></li>
+    <li><i class="fa-solid fa-book"></i><a href="https://docs.ultralytics.com/">Ultralytics YOLOv8</a></li>
+</ul>
+
+
+<footer>
+    <p><i class="fa-solid fa-globe"></i><a href="https://aoneill.co.uk">AOneill.co.uk</a> · Put your phone down.</p>
+</footer>
+
+</body>
+</html>

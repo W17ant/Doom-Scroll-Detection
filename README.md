@@ -1,14 +1,14 @@
 ```
 ###########################################################
-###   DOOM SCROLL DETECTOR                              ###
+###   DOOM SCROLL DETECTOR v3                           ###
 ###   Antony O'Neill | AOneill.co.uk                    ###
-###   Last Updated: 19-01-2026                          ###
+###   Last Updated: 25-01-2026                          ###
 ###########################################################
 ```
 
 # Doom Scroll Detector
 
-A real-time computer vision application that monitors your posture and phone usage to help break the doom scrolling habit. Uses your webcam to detect when you're looking down at your phone and provides escalating alerts to encourage healthier screen habits.
+A real-time computer vision application that monitors your posture, **eye gaze**, and phone usage to help break the doom scrolling habit. Uses your webcam to detect when you're looking down at your phone using both head pose estimation AND iris tracking, providing escalating alerts to encourage healthier screen habits.
 
 ---
 
@@ -24,14 +24,17 @@ A real-time computer vision application that monitors your posture and phone usa
 | Feature | Description |
 |---------|-------------|
 | **Head Pose Tracking** | Detects when you're looking down using facial landmark analysis |
+| **Eye/Gaze Tracking** | NEW: Tracks iris position to detect gaze direction (looking down vs at screen) |
+| **Blink Detection** | NEW: Monitors blinks using Eye Aspect Ratio for drowsiness detection |
 | **Hand Tracking** | Real-time hand skeleton visualization with 21 joints per hand |
 | **Phone Detection** | Uses YOLOv8 to detect phones in frame (with bounding box) |
 | **Grip Detection** | Identifies phone-holding posture from hand landmarks |
-| **Personal Calibration** | Calibrates to YOUR neutral monitor-viewing position |
+| **Personal Calibration** | Calibrates to YOUR neutral monitor-viewing position AND eye gaze |
 | **Smoothed Tracking** | Exponential moving average reduces jitter and false positives |
+| **Combined Detection** | Uses BOTH head pose + eye gaze for more accurate detection |
 | **Escalating Warnings** | Gentle → Moderate → Urgent alerts with visual and audio cues |
 | **Sound Alerts** | Toggleable audio notifications (uses system sounds) |
-| **Visual Feedback** | Real-time tilt indicator, status bar, and detection metrics |
+| **Visual Feedback** | Real-time tilt + gaze indicators, iris visualization, status bar |
 
 ---
 
@@ -42,11 +45,13 @@ A real-time computer vision application that monitors your posture and phone usa
 │ Status: OK                          [GREEN] │
 ├─────────────────────────────────────────────┤
 │ Head Tilt: +0.012                           │
+│ Eye Gaze:  +0.05            Eyes: Open      │
 │ [====|====●====|====]  ← Tilt indicator     │
 │ Phone: Not Detected                         │
-│ Detection: YOLO                  Sound: ON  │
+│ Detection: YOLO + Hands + Eyes   Sound: ON  │
 │                                             │
-│              [ Webcam Feed ]                │
+│     [ Webcam Feed with Iris Tracking ]      │
+│         (o)    (o)  ← Iris visualization    │
 │                                             │
 │   q=quit | r=reset | c=recalibrate | s=sound│
 └─────────────────────────────────────────────┘
@@ -125,12 +130,42 @@ For Apple Silicon Macs, all dependencies have native ARM support.
 
 Instead of complex 3D pose estimation (which can be jittery), this app uses a simpler and more robust approach:
 
-1. **MediaPipe Face Mesh** detects 468 facial landmarks
+1. **MediaPipe Face Mesh** detects 468 facial landmarks (+ 10 iris landmarks)
 2. We track the **nose tip Y position** relative to the face
 3. During calibration, we record your "neutral" nose position
 4. When your nose drops below the threshold, you're "looking down"
 
 ![Head pose detection comparison](demo.jpeg)
+
+### Eye/Gaze Tracking (NEW in v3)
+
+Eye tracking provides a second layer of detection that's independent of head movement:
+
+1. **MediaPipe Iris Landmarks** (468-477) track pupil position within each eye
+2. We calculate **gaze direction** from iris position relative to eye corners
+3. During calibration, we record your "neutral" gaze (looking at monitor)
+4. When your gaze shifts downward, it's detected even if your head doesn't move
+
+```
+Eye Tracking Detection Logic:
+├── Iris center position relative to eye corners
+├── Normalized gaze: -1 (up) to +1 (down)
+├── Threshold comparison against calibrated neutral
+└── Combined with head pose for confidence
+```
+
+### Blink Detection
+
+Uses **Eye Aspect Ratio (EAR)** to detect blinks:
+
+```
+EAR = (vertical_eye_distance) / (horizontal_eye_distance)
+
+EAR > 0.2 → Eyes open
+EAR < 0.2 → Eyes closed (blink)
+```
+
+This can be extended for drowsiness detection (future feature).
 
 ### Phone Detection
 
@@ -172,9 +207,18 @@ Edit these values in `doom_scroll_detector.py` to customize behavior:
 
 ```python
 class DoomScrollDetector:
-    TILT_THRESHOLD = 0.08      # How far nose must drop (0.05 = sensitive, 0.12 = lenient)
+    # Head tracking
+    TILT_THRESHOLD = 0.08       # How far nose must drop (0.05 = sensitive, 0.12 = lenient)
+
+    # Eye tracking (NEW)
+    GAZE_DOWN_THRESHOLD = 0.15  # How much iris must drop to count as "looking down"
+    BLINK_THRESHOLD = 0.2       # Eye aspect ratio below this = blink
+
+    # Timing
     WARNING_DELAY_SECONDS = 10  # Seconds before first warning
     ESCALATION_SECONDS = 15     # Seconds between warning levels
+
+    # Smoothing
     FRAME_BUFFER = 15           # Frames for hysteresis (higher = more stable)
     SMOOTHING_WINDOW = 10       # Frames for moving average
 ```
@@ -227,8 +271,11 @@ ultralytics>=8.0.0  # Optional, for YOLO phone detection
 |---------|----------------|
 | **Convolutional Neural Networks** | MediaPipe and YOLO use CNNs internally |
 | **Object Detection** | YOLOv8 for phone detection |
-| **Landmark Detection** | MediaPipe Face Mesh (468 points) |
+| **Landmark Detection** | MediaPipe Face Mesh (468 points + 10 iris) |
+| **Iris/Gaze Tracking** | MediaPipe iris landmarks for gaze estimation |
+| **Eye Aspect Ratio** | Blink detection using landmark geometry |
 | **Signal Smoothing** | Exponential moving average |
+| **Sensor Fusion** | Combining head pose + gaze for robust detection |
 | **Hysteresis Filtering** | State machine with thresholds |
 | **Real-time Inference** | ~30 FPS on modern hardware |
 
@@ -251,7 +298,10 @@ ultralytics>=8.0.0  # Optional, for YOLO phone detection
 - [ ] Custom notification sounds
 - [ ] System tray integration
 - [ ] Mobile app companion
-- [ ] Eye gaze tracking for more precise attention detection
+- [x] ~~Eye gaze tracking for more precise attention detection~~ ✅ Added in v3!
+- [ ] Drowsiness detection using blink rate analysis
+- [ ] Screen time analytics and reporting
+- [ ] Configurable gaze sensitivity
 
 ---
 

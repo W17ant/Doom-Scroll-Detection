@@ -1,21 +1,24 @@
 """
 ###########################################################
-###   DOOM SCROLL DETECTOR v2                           ###
+###   DOOM SCROLL DETECTOR v3                           ###
 ###   Antony O'Neill | AOneill.co.uk                    ###
-###   Last Updated: 19-01-2026                          ###
+###   Last Updated: 25-01-2026                          ###
 ###########################################################
 
-Doom Scroll Detector v2
+Doom Scroll Detector v3
 =======================
-A real-time computer vision application that monitors posture
-and phone usage to help break the doom scrolling habit.
+A real-time computer vision application that monitors posture,
+eye gaze, and phone usage to help break the doom scrolling habit.
 
 Features:
-- Calibration for neutral monitor position
-- Smoothed head tracking with exponential moving average
+- Calibration for neutral monitor position AND eye gaze
+- Eye tracking with iris detection (gaze direction)
+- Blink detection for drowsiness monitoring
+- Smoothed head + gaze tracking with exponential moving average
 - YOLO-based phone detection (optional)
 - Hand tracking with visual joint display
 - Escalating audio/visual warnings
+- Combined head pose + eye gaze detection for accuracy
 """
 
 # ===== Imports =====
@@ -63,9 +66,19 @@ class DetectionState:
     neutral_pitch: float = 0.0
     neutral_nose_y: float = 0.5
 
+    # Eye tracking calibration
+    neutral_gaze_y: float = 0.0  # Neutral vertical gaze position
+
     # Smoothing buffers
     pitch_buffer: List[float] = field(default_factory=list)
     nose_y_buffer: List[float] = field(default_factory=list)
+    gaze_y_buffer: List[float] = field(default_factory=list)  # Buffer for gaze smoothing
+
+    # Eye tracking state
+    eye_looking_down: bool = False
+    blink_counter: int = 0
+    last_blink_time: float = 0.0
+    eyes_closed_frames: int = 0
 
     # Sound
     sound_enabled: bool = True
@@ -182,6 +195,156 @@ class DoomScrollDetector:
                                stderr=subprocess.DEVNULL)
         except Exception:
             pass
+
+    # ===== Eye Tracking Constants =====
+    # MediaPipe iris landmarks (available with refine_landmarks=True)
+    # Right eye iris: 468 (center), 469-472 (edge points)
+    # Left eye iris: 473 (center), 474-477 (edge points)
+    RIGHT_IRIS_CENTER = 468
+    LEFT_IRIS_CENTER = 473
+
+    # Eye corner landmarks for gaze calculation
+    RIGHT_EYE_INNER = 133
+    RIGHT_EYE_OUTER = 33
+    LEFT_EYE_INNER = 362
+    LEFT_EYE_OUTER = 263
+
+    # Eye upper/lower landmarks for blink detection (Eye Aspect Ratio)
+    RIGHT_EYE_UPPER = [159, 158, 157]
+    RIGHT_EYE_LOWER = [145, 153, 154]
+    LEFT_EYE_UPPER = [386, 385, 384]
+    LEFT_EYE_LOWER = [374, 380, 381]
+
+    # Eye tracking thresholds
+    GAZE_DOWN_THRESHOLD = 0.15  # How much iris must drop to count as "looking down"
+    BLINK_THRESHOLD = 0.2       # Eye aspect ratio below this = blink
+    DROWSY_BLINK_RATE = 15      # Blinks per minute indicating drowsiness
+
+    # ===== Eye Tracking Methods =====
+
+    def get_eye_aspect_ratio(self, landmarks, eye_upper: List[int], eye_lower: List[int]) -> float:
+        """
+        Calculate Eye Aspect Ratio (EAR) for blink detection.
+
+        EAR = (|p2-p6| + |p3-p5|) / (2 * |p1-p4|)
+
+        Low EAR indicates closed eye (blink). Used for:
+        - Blink counting
+        - Drowsiness detection
+        - Attention monitoring
+
+        Args:
+            landmarks: MediaPipe face landmarks
+            eye_upper: Indices of upper eyelid landmarks
+            eye_lower: Indices of lower eyelid landmarks
+
+        Returns:
+            Eye aspect ratio (0.0-0.5 typically)
+        """
+        # Vertical distances (upper to lower lid)
+        vertical_dist = 0.0
+        for upper_idx, lower_idx in zip(eye_upper, eye_lower):
+            upper = landmarks[upper_idx]
+            lower = landmarks[lower_idx]
+            vertical_dist += abs(upper.y - lower.y)
+        vertical_dist /= len(eye_upper)
+
+        # Horizontal distance (inner to outer corner)
+        # Use first and last landmarks of upper/lower for width approximation
+        inner = landmarks[eye_upper[0]]
+        outer = landmarks[eye_lower[-1]]
+        horizontal_dist = abs(inner.x - outer.x)
+
+        if horizontal_dist < 0.001:
+            return 0.0
+
+        return vertical_dist / horizontal_dist
+
+    def get_gaze_direction(self, landmarks) -> Tuple[float, float, Tuple[int, int], Tuple[int, int]]:
+        """
+        Calculate gaze direction from iris position relative to eye corners.
+
+        Uses the iris center position relative to eye corners to determine
+        where the user is looking. Returns normalized gaze values:
+        - gaze_x: -1 (looking left) to +1 (looking right)
+        - gaze_y: -1 (looking up) to +1 (looking down)
+
+        Args:
+            landmarks: MediaPipe face landmarks
+
+        Returns:
+            Tuple of (gaze_x, gaze_y, left_iris_px, right_iris_px)
+        """
+        # Get iris centers
+        right_iris = landmarks[self.RIGHT_IRIS_CENTER]
+        left_iris = landmarks[self.LEFT_IRIS_CENTER]
+
+        # Get eye corners for reference
+        right_inner = landmarks[self.RIGHT_EYE_INNER]
+        right_outer = landmarks[self.RIGHT_EYE_OUTER]
+        left_inner = landmarks[self.LEFT_EYE_INNER]
+        left_outer = landmarks[self.LEFT_EYE_OUTER]
+
+        # Calculate horizontal gaze for each eye
+        # Iris position relative to eye width
+        right_eye_width = abs(right_outer.x - right_inner.x)
+        left_eye_width = abs(left_outer.x - left_inner.x)
+
+        if right_eye_width > 0.001 and left_eye_width > 0.001:
+            # Normalize iris position within eye (-1 to +1)
+            right_gaze_x = (right_iris.x - (right_inner.x + right_outer.x) / 2) / (right_eye_width / 2)
+            left_gaze_x = (left_iris.x - (left_inner.x + left_outer.x) / 2) / (left_eye_width / 2)
+            gaze_x = (right_gaze_x + left_gaze_x) / 2
+        else:
+            gaze_x = 0.0
+
+        # Calculate vertical gaze
+        # Use eye center Y as reference
+        right_eye_center_y = (right_inner.y + right_outer.y) / 2
+        left_eye_center_y = (left_inner.y + left_outer.y) / 2
+        eye_center_y = (right_eye_center_y + left_eye_center_y) / 2
+
+        # Get average eye height for normalization
+        right_eye_height = abs(landmarks[self.RIGHT_EYE_UPPER[1]].y - landmarks[self.RIGHT_EYE_LOWER[1]].y)
+        left_eye_height = abs(landmarks[self.LEFT_EYE_UPPER[1]].y - landmarks[self.LEFT_EYE_LOWER[1]].y)
+        avg_eye_height = (right_eye_height + left_eye_height) / 2
+
+        if avg_eye_height > 0.001:
+            # Average iris Y position
+            iris_y = (right_iris.y + left_iris.y) / 2
+            # Normalize: positive = looking down, negative = looking up
+            gaze_y = (iris_y - eye_center_y) / avg_eye_height
+        else:
+            gaze_y = 0.0
+
+        # Return pixel positions for visualization
+        left_iris_px = (int(left_iris.x * 1280), int(left_iris.y * 720))  # Assuming 1280x720
+        right_iris_px = (int(right_iris.x * 1280), int(right_iris.y * 720))
+
+        return gaze_x, gaze_y, left_iris_px, right_iris_px
+
+    def detect_blink(self, landmarks) -> bool:
+        """
+        Detect if eyes are closed (blink).
+
+        Uses Eye Aspect Ratio (EAR) to detect blinks. EAR drops
+        significantly when eyes close.
+
+        Args:
+            landmarks: MediaPipe face landmarks
+
+        Returns:
+            True if eyes are closed (blinking)
+        """
+        right_ear = self.get_eye_aspect_ratio(
+            landmarks, self.RIGHT_EYE_UPPER, self.RIGHT_EYE_LOWER
+        )
+        left_ear = self.get_eye_aspect_ratio(
+            landmarks, self.LEFT_EYE_UPPER, self.LEFT_EYE_LOWER
+        )
+        avg_ear = (right_ear + left_ear) / 2
+
+        return avg_ear < self.BLINK_THRESHOLD
 
     # ===== Head Pose Detection =====
 
@@ -325,10 +488,13 @@ class DoomScrollDetector:
 
     def calibrate(self, frame) -> bool:
         """
-        Run calibration to set neutral head position.
+        Run calibration to set neutral head position and gaze.
 
         User should look at monitor during calibration. This position
         becomes the baseline for detecting "looking down".
+
+        Now also calibrates neutral eye gaze position for more
+        accurate detection combining head pose + eye tracking.
 
         Args:
             frame: Video frame for face detection
@@ -343,8 +509,14 @@ class DoomScrollDetector:
             landmarks = face_results.multi_face_landmarks[0].landmark
             nose_y, tilt_ratio, face_center_y = self.get_face_tilt(landmarks, frame.shape)
 
+            # Calibrate head position
             self.state.neutral_nose_y = nose_y
             self.state.neutral_pitch = tilt_ratio
+
+            # Calibrate eye gaze
+            gaze_x, gaze_y, _, _ = self.get_gaze_direction(landmarks)
+            self.state.neutral_gaze_y = gaze_y
+
             self.state.calibrated = True
             return True
         return False
@@ -424,10 +596,63 @@ class DoomScrollDetector:
             self.play_alert_sound(self.state.warning_level)
         self.state.last_warning_level = self.state.warning_level
 
+    # ===== Eye Visualization =====
+
+    def draw_eye_tracking(self, frame, landmarks, gaze_x: float, gaze_y: float,
+                          left_iris_px: Tuple[int, int], right_iris_px: Tuple[int, int],
+                          eyes_closed: bool):
+        """
+        Draw eye tracking visualization on frame.
+
+        Displays:
+        - Iris positions as circles
+        - Gaze direction indicators
+        - Eye status (open/closed)
+
+        Args:
+            frame: Video frame to draw on
+            landmarks: Face landmarks
+            gaze_x: Horizontal gaze (-1 to +1)
+            gaze_y: Vertical gaze (-1 to +1)
+            left_iris_px: Left iris pixel position
+            right_iris_px: Right iris pixel position
+            eyes_closed: Whether eyes are detected as closed
+        """
+        h, w = frame.shape[:2]
+
+        # Draw iris circles
+        iris_color = (255, 0, 255)  # Magenta for iris
+        if not eyes_closed:
+            # Scale iris positions to actual frame size
+            left_x = int(landmarks[self.LEFT_IRIS_CENTER].x * w)
+            left_y = int(landmarks[self.LEFT_IRIS_CENTER].y * h)
+            right_x = int(landmarks[self.RIGHT_IRIS_CENTER].x * w)
+            right_y = int(landmarks[self.RIGHT_IRIS_CENTER].y * h)
+
+            cv2.circle(frame, (left_x, left_y), 5, iris_color, -1)
+            cv2.circle(frame, (right_x, right_y), 5, iris_color, -1)
+
+            # Draw iris outline (larger circle)
+            cv2.circle(frame, (left_x, left_y), 12, iris_color, 1)
+            cv2.circle(frame, (right_x, right_y), 12, iris_color, 1)
+
+            # Draw gaze direction line from each eye
+            gaze_length = 30
+            gaze_end_x = int(gaze_x * gaze_length)
+            gaze_end_y = int(gaze_y * gaze_length)
+
+            cv2.line(frame, (left_x, left_y),
+                    (left_x + gaze_end_x, left_y + gaze_end_y),
+                    (0, 255, 255), 2)
+            cv2.line(frame, (right_x, right_y),
+                    (right_x + gaze_end_x, right_y + gaze_end_y),
+                    (0, 255, 255), 2)
+
     # ===== UI Rendering =====
 
     def draw_overlay(self, frame, nose_y: float, tilt_diff: float,
-                     phone_detected: bool, phone_bbox: Optional[Tuple] = None):
+                     phone_detected: bool, phone_bbox: Optional[Tuple] = None,
+                     gaze_y: float = 0.0, gaze_diff: float = 0.0, eyes_closed: bool = False):
         """
         Draw detection overlay and warnings on frame.
 
@@ -471,16 +696,27 @@ class DoomScrollDetector:
 
         # ===== Metrics Panel =====
         panel_y = 55
-        cv2.rectangle(frame, (5, panel_y), (280, panel_y + 100), (0, 0, 0), -1)
-        cv2.rectangle(frame, (5, panel_y), (280, panel_y + 100), (100, 100, 100), 1)
+        cv2.rectangle(frame, (5, panel_y), (280, panel_y + 130), (0, 0, 0), -1)
+        cv2.rectangle(frame, (5, panel_y), (280, panel_y + 130), (100, 100, 100), 1)
 
         # Tilt text
         cv2.putText(frame, f"Head Tilt: {tilt_diff:+.3f}", (15, panel_y + 25),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
+        # Eye gaze text
+        gaze_color = (0, 255, 0) if abs(gaze_diff) < self.GAZE_DOWN_THRESHOLD else (0, 0, 255)
+        cv2.putText(frame, f"Eye Gaze: {gaze_diff:+.3f}", (15, panel_y + 45),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, gaze_color, 1)
+
+        # Eye status
+        eye_status = "CLOSED" if eyes_closed else "Open"
+        eye_color = (0, 165, 255) if eyes_closed else (0, 255, 0)
+        cv2.putText(frame, f"Eyes: {eye_status}", (150, panel_y + 45),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, eye_color, 1)
+
         # ===== Tilt Indicator Bar =====
         bar_x = 15
-        bar_y = panel_y + 35
+        bar_y = panel_y + 55
         bar_width = 250
         bar_height = 15
 
@@ -504,12 +740,12 @@ class DoomScrollDetector:
         # ===== Phone Detection Status =====
         phone_color = (0, 255, 0) if not phone_detected else (0, 0, 255)
         phone_text = "Phone: Not Detected" if not phone_detected else "Phone: DETECTED"
-        cv2.putText(frame, phone_text, (15, panel_y + 70),
+        cv2.putText(frame, phone_text, (15, panel_y + 90),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, phone_color, 1)
 
         # Detection method
-        method = "YOLO + Hands" if self.yolo_model else "Hand Pose"
-        cv2.putText(frame, f"Detection: {method}", (15, panel_y + 90),
+        method = "YOLO + Hands + Eyes" if self.yolo_model else "Hands + Eyes"
+        cv2.putText(frame, f"Detection: {method}", (15, panel_y + 110),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.4, (150, 150, 150), 1)
 
         # ===== Phone Bounding Box =====
@@ -583,7 +819,7 @@ class DoomScrollDetector:
         - q: Quit
         """
         print("\n" + "=" * 50)
-        print("  DOOM SCROLL DETECTOR v2")
+        print("  DOOM SCROLL DETECTOR v3")
         print("=" * 50)
 
         cap = cv2.VideoCapture(0)
@@ -618,6 +854,10 @@ class DoomScrollDetector:
                 looking_down = False
                 phone_detected = False
                 phone_bbox = None
+                gaze_y = 0.0
+                gaze_diff = 0.0
+                eyes_closed = False
+                eye_looking_down = False
 
                 if face_results.multi_face_landmarks:
                     landmarks = face_results.multi_face_landmarks[0].landmark
@@ -628,12 +868,26 @@ class DoomScrollDetector:
 
                     nose_y = self.smooth_value(self.state.nose_y_buffer, raw_nose_y)
 
+                    # ===== Eye Tracking =====
+                    gaze_x, raw_gaze_y, left_iris_px, right_iris_px = self.get_gaze_direction(landmarks)
+                    gaze_y = self.smooth_value(self.state.gaze_y_buffer, raw_gaze_y)
+                    eyes_closed = self.detect_blink(landmarks)
+
+                    # Track blinks
+                    if eyes_closed:
+                        self.state.eyes_closed_frames += 1
+                    else:
+                        if self.state.eyes_closed_frames > 2:  # Was a blink
+                            self.state.blink_counter += 1
+                            self.state.last_blink_time = time.time()
+                        self.state.eyes_closed_frames = 0
+
                     if calibration_mode:
                         # Calibration UI
                         cv2.rectangle(frame, (0, 0), (frame.shape[1], 60), (255, 165, 0), -1)
                         cv2.putText(frame, "CALIBRATION: Look at your monitor, press SPACE",
                                     (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)
-                        cv2.putText(frame, f"Nose Y: {nose_y:.3f}", (20, 90),
+                        cv2.putText(frame, f"Nose Y: {nose_y:.3f} | Gaze Y: {gaze_y:.3f}", (20, 90),
                                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
 
                         self.mp_drawing.draw_landmarks(
@@ -641,16 +895,34 @@ class DoomScrollDetector:
                             self.mp_face_mesh.FACEMESH_CONTOURS,
                             landmark_drawing_spec=None
                         )
+
+                        # Draw eye tracking during calibration
+                        self.draw_eye_tracking(frame, landmarks, gaze_x, gaze_y,
+                                             left_iris_px, right_iris_px, eyes_closed)
                     else:
                         # Normal detection mode
                         tilt_diff = nose_y - self.state.neutral_nose_y
-                        looking_down = tilt_diff > self.TILT_THRESHOLD
+                        gaze_diff = gaze_y - self.state.neutral_gaze_y
+
+                        # Combined detection: head looking down OR eyes looking down
+                        head_looking_down = tilt_diff > self.TILT_THRESHOLD
+                        eye_looking_down = gaze_diff > self.GAZE_DOWN_THRESHOLD
+
+                        # More confident if BOTH head and eyes are looking down
+                        # But trigger on either for sensitivity
+                        looking_down = head_looking_down or (eye_looking_down and not eyes_closed)
+
+                        self.state.eye_looking_down = eye_looking_down
 
                         self.mp_drawing.draw_landmarks(
                             frame, face_results.multi_face_landmarks[0],
                             self.mp_face_mesh.FACEMESH_CONTOURS,
                             landmark_drawing_spec=None
                         )
+
+                        # Draw eye tracking visualization
+                        self.draw_eye_tracking(frame, landmarks, gaze_x, gaze_y,
+                                             left_iris_px, right_iris_px, eyes_closed)
 
                 # ===== Process Hands =====
                 hand_results = self.hands.process(rgb_frame)
@@ -688,7 +960,8 @@ class DoomScrollDetector:
 
                     # Draw overlay
                     frame = self.draw_overlay(frame, nose_y, tilt_diff,
-                                              phone_detected, phone_bbox)
+                                              phone_detected, phone_bbox,
+                                              gaze_y, gaze_diff, eyes_closed)
 
                 cv2.imshow('Doom Scroll Detector', frame)
 
@@ -699,10 +972,11 @@ class DoomScrollDetector:
                 elif key == ord(' ') and calibration_mode:
                     if face_results.multi_face_landmarks:
                         self.state.neutral_nose_y = nose_y
+                        self.state.neutral_gaze_y = gaze_y
                         self.state.calibrated = True
                         calibration_mode = False
-                        print(f"Calibrated! Neutral nose Y: {nose_y:.3f}")
-                        print("Detection started. Looking down will trigger warnings.")
+                        print(f"Calibrated! Neutral nose Y: {nose_y:.3f}, Gaze Y: {gaze_y:.3f}")
+                        print("Detection started. Looking down OR gaze shift will trigger warnings.")
                 elif key == ord('c'):
                     calibration_mode = True
                     self.state = DetectionState()
@@ -730,14 +1004,20 @@ class DoomScrollDetector:
 def main():
     """Application entry point with startup message."""
     print("\n" + "=" * 50)
-    print("  DOOM SCROLL DETECTOR v2")
+    print("  DOOM SCROLL DETECTOR v3")
     print("=" * 50)
     print("""
-Improvements in v2:
-- Calibration for YOUR monitor position
-- Smoothed head tracking (less jittery)
+New in v3 - Eye Tracking:
+- Iris detection with gaze direction
+- Combined head pose + eye gaze detection
+- Blink counting for drowsiness monitoring
+- More accurate "looking down" detection
+
+Features:
+- Calibration for head position AND eye gaze
+- Smoothed tracking (head + eyes)
 - YOLO phone detection (if installed)
-- Visual tilt indicator
+- Visual tilt + gaze indicators
 - Sound alerts (toggleable)
 
 Controls:

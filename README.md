@@ -111,7 +111,7 @@ For Apple Silicon Macs, all dependencies have native ARM support.
 2. Position yourself as you normally sit at your computer
 3. Look at your **monitor** (not down)
 4. Press `SPACE` to calibrate
-5. The detector will now alert you when your head drops below this position
+5. The detector will now alert you when your head tips down from this position
 
 ### Warning Levels
 
@@ -131,20 +131,20 @@ For Apple Silicon Macs, all dependencies have native ARM support.
 Instead of complex 3D pose estimation (which can be jittery), this app uses a simpler and more robust approach:
 
 1. **MediaPipe Face Mesh** detects 468 facial landmarks (+ 10 iris landmarks)
-2. We track the **nose tip Y position** relative to the face
-3. During calibration, we record your "neutral" nose position
-4. When your nose drops below the threshold, you're "looking down"
+2. We measure the **angle of the forehead-to-chin line**, not where your face is in the picture, so reclining or leaning in doesn't count
+3. During calibration, we record your "neutral" head angle
+4. When your head tips down past the threshold, you're "looking down"
 
 ![Head pose detection comparison](demo.jpeg)
 
 ### Eye/Gaze Tracking (NEW in v3)
 
-Eye tracking provides a second layer of detection that's independent of head movement:
+Eye tracking provides a second signal alongside head angle:
 
 1. **MediaPipe Iris Landmarks** (468-477) track pupil position within each eye
 2. We calculate **gaze direction** from iris position relative to eye corners
 3. During calibration, we record your "neutral" gaze (looking at monitor)
-4. When your gaze shifts downward, it's detected even if your head doesn't move
+4. A downward gaze counts when your head is also partly down or a phone is in view
 
 ```
 Eye Tracking Detection Logic:
@@ -208,7 +208,7 @@ Edit these values in `doom_scroll_detector.py` to customize behavior:
 ```python
 class DoomScrollDetector:
     # Head tracking
-    TILT_THRESHOLD = 0.08       # How far nose must drop (0.05 = sensitive, 0.12 = lenient)
+    TILT_THRESHOLD = 15         # Degrees the head must tip down (10 = sensitive, 20 = lenient)
 
     # Eye tracking (NEW)
     GAZE_DOWN_THRESHOLD = 0.15  # How much iris must drop to count as "looking down"

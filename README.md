@@ -113,6 +113,16 @@ For Apple Silicon Macs, all dependencies have native ARM support.
 4. Press `SPACE` to calibrate
 5. The detector will now alert you when your head tips down from this position
 
+### Menu Bar App (macOS)
+
+A small menu bar version with no video window. It needs the Xcode Command Line Tools and the `venv` from [Installation](#installation). The detector needs a MediaPipe version that still has `solutions`; `0.10.21` on Python 3.12 works.
+
+```bash
+make -C menubar run
+```
+
+Click the eye, switch it on, then look at the middle of your screen for about four seconds while it learns how you sit. Use **Add Position** for every other way you sit that's fine (reclined, leaning in, taking notes); they're remembered for each camera. When you're distracted a small viewfinder pops up with what the camera sees, why you're being flagged and how long until a quiet hum starts (it stops when you look up); drag it anywhere, or keep it open from the menu. If you're working on paper, click **I'm writing / reading** on it: a lowered head is then fine until you've looked up for two minutes, but a phone still counts. The eye turns yellow, orange, then red the longer you look down. The camera is only on while the switch is. The app runs the detector from this folder, so rebuild it if you move the folder.
+
 ### Warning Levels
 
 | Level | Trigger | Visual | Audio |

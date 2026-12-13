@@ -22,6 +22,7 @@ Features:
 """
 
 # ===== Imports =====
+import math
 import cv2
 import mediapipe as mp
 import numpy as np
@@ -63,15 +64,13 @@ class DetectionState:
 
     # Calibration
     calibrated: bool = False
-    neutral_pitch: float = 0.0
-    neutral_nose_y: float = 0.5
+    neutral_pitch: float = 0.0  # Head angle in degrees
 
     # Eye tracking calibration
     neutral_gaze_y: float = 0.0  # Neutral vertical gaze position
 
     # Smoothing buffers
     pitch_buffer: List[float] = field(default_factory=list)
-    nose_y_buffer: List[float] = field(default_factory=list)
     gaze_y_buffer: List[float] = field(default_factory=list)  # Buffer for gaze smoothing
 
     # Eye tracking state
@@ -97,7 +96,7 @@ class DoomScrollDetector:
     """
 
     # ===== Configuration Constants =====
-    TILT_THRESHOLD = 0.08           # How much nose must drop below neutral
+    TILT_THRESHOLD = 15             # Degrees the head must tip down from neutral
     WARNING_DELAY_SECONDS = 10      # Seconds before first warning
     ESCALATION_SECONDS = 15         # Seconds between warning levels
     FRAME_BUFFER = 15               # Frames for hysteresis
@@ -348,48 +347,42 @@ class DoomScrollDetector:
 
     # ===== Head Pose Detection =====
 
-    def get_face_tilt(self, landmarks, frame_shape) -> Tuple[float, float, float]:
+    def get_head_pitch(self, landmarks, frame_shape) -> float:
         """
-        Calculate head tilt using simple landmark positions.
+        Angle of the face's forehead-to-chin line, in degrees.
 
-        More stable than PnP for this use case. Tracks nose position
-        relative to forehead and chin to determine if user is looking down.
+        Grows as the head tips down. It is an angle, not a position, so
+        reclining, leaning in or shifting in the chair barely changes it.
 
         Args:
             landmarks: MediaPipe face landmarks
             frame_shape: Shape of the video frame
 
         Returns:
-            Tuple of (nose_y, tilt_ratio, face_center_y)
+            Head pitch in degrees (only meaningful relative to neutral)
         """
         h, w = frame_shape[:2]
-
-        # Key landmarks
-        nose_tip = landmarks[1]
         forehead = landmarks[10]
         chin = landmarks[152]
-        left_eye = landmarks[33]
-        right_eye = landmarks[263]
+        # MediaPipe's z uses the same scale as x, so both need the width
+        return math.degrees(math.atan2((chin.z - forehead.z) * w,
+                                       (chin.y - forehead.y) * h))
 
-        # Nose Y position (normalized 0-1)
-        nose_y = nose_tip.y
+    def is_looking_down(self, pitch_diff: float, gaze_diff: float,
+                        eyes_closed: bool, phone_in_view: bool) -> Tuple[bool, bool]:
+        """
+        Decide whether the head and the eyes are looking down.
 
-        # Calculate face tilt ratio
-        nose_to_chin = chin.y - nose_tip.y
-        nose_to_forehead = nose_tip.y - forehead.y
+        Lowered eyes alone are normal (bottom of the screen, reclining), so
+        they only count when the head is partly down or a phone is in view.
 
-        if nose_to_chin > 0.01:
-            tilt_ratio = nose_to_forehead / nose_to_chin
-        else:
-            tilt_ratio = 1.0
-
-        # Eye line Y position
-        eye_y = (left_eye.y + right_eye.y) / 2
-
-        # Face center
-        face_center_y = (forehead.y + chin.y) / 2
-
-        return nose_y, tilt_ratio, face_center_y
+        Returns:
+            Tuple of (head_down, eyes_down)
+        """
+        head_down = pitch_diff > self.TILT_THRESHOLD
+        eyes_down = (gaze_diff > self.GAZE_DOWN_THRESHOLD and not eyes_closed and
+                     (phone_in_view or pitch_diff > self.TILT_THRESHOLD / 2))
+        return head_down, eyes_down
 
     # ===== Signal Processing =====
 
@@ -507,11 +500,8 @@ class DoomScrollDetector:
 
         if face_results.multi_face_landmarks:
             landmarks = face_results.multi_face_landmarks[0].landmark
-            nose_y, tilt_ratio, face_center_y = self.get_face_tilt(landmarks, frame.shape)
-
             # Calibrate head position
-            self.state.neutral_nose_y = nose_y
-            self.state.neutral_pitch = tilt_ratio
+            self.state.neutral_pitch = self.get_head_pitch(landmarks, frame.shape)
 
             # Calibrate eye gaze
             gaze_x, gaze_y, _, _ = self.get_gaze_direction(landmarks)
@@ -650,7 +640,7 @@ class DoomScrollDetector:
 
     # ===== UI Rendering =====
 
-    def draw_overlay(self, frame, nose_y: float, tilt_diff: float,
+    def draw_overlay(self, frame, tilt_diff: float,
                      phone_detected: bool, phone_bbox: Optional[Tuple] = None,
                      gaze_y: float = 0.0, gaze_diff: float = 0.0, eyes_closed: bool = False):
         """
@@ -665,8 +655,7 @@ class DoomScrollDetector:
 
         Args:
             frame: Video frame to draw on
-            nose_y: Current nose Y position
-            tilt_diff: Difference from neutral position
+            tilt_diff: Degrees the head is tipped down from neutral
             phone_detected: Whether phone is detected
             phone_bbox: Bounding box for detected phone
 
@@ -700,7 +689,7 @@ class DoomScrollDetector:
         cv2.rectangle(frame, (5, panel_y), (280, panel_y + 130), (100, 100, 100), 1)
 
         # Tilt text
-        cv2.putText(frame, f"Head Tilt: {tilt_diff:+.3f}", (15, panel_y + 25),
+        cv2.putText(frame, f"Head Tilt: {tilt_diff:+.0f} deg", (15, panel_y + 25),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1)
 
         # Eye gaze text
@@ -726,14 +715,15 @@ class DoomScrollDetector:
         center_x = bar_x + bar_width // 2
         cv2.line(frame, (center_x, bar_y), (center_x, bar_y + bar_height), (255, 255, 255), 2)
 
-        tilt_pos = int(center_x + (tilt_diff * bar_width * 5))
+        thresh_px = 100  # Where the threshold sits on the bar
+        tilt_pos = int(center_x + tilt_diff / self.TILT_THRESHOLD * thresh_px)
         tilt_pos = max(bar_x, min(bar_x + bar_width, tilt_pos))
         indicator_color = (0, 255, 0) if abs(tilt_diff) < self.TILT_THRESHOLD else (0, 0, 255)
         cv2.circle(frame, (tilt_pos, bar_y + bar_height // 2), 8, indicator_color, -1)
 
         # Threshold markers
-        thresh_left = int(center_x - self.TILT_THRESHOLD * bar_width * 5)
-        thresh_right = int(center_x + self.TILT_THRESHOLD * bar_width * 5)
+        thresh_left = center_x - thresh_px
+        thresh_right = center_x + thresh_px
         cv2.line(frame, (thresh_left, bar_y), (thresh_left, bar_y + bar_height), (0, 255, 255), 1)
         cv2.line(frame, (thresh_right, bar_y), (thresh_right, bar_y + bar_height), (0, 255, 255), 1)
 
@@ -836,6 +826,7 @@ class DoomScrollDetector:
 
         calibration_mode = True
         calibration_samples = []
+        phone_in_view = False  # YOLO's answer from the previous frame
 
         try:
             while True:
@@ -849,7 +840,7 @@ class DoomScrollDetector:
                 # ===== Process Face =====
                 face_results = self.face_mesh.process(rgb_frame)
 
-                nose_y = 0.5
+                pitch = 0.0
                 tilt_diff = 0.0
                 looking_down = False
                 phone_detected = False
@@ -862,11 +853,8 @@ class DoomScrollDetector:
                 if face_results.multi_face_landmarks:
                     landmarks = face_results.multi_face_landmarks[0].landmark
 
-                    raw_nose_y, tilt_ratio, face_center_y = self.get_face_tilt(
-                        landmarks, frame.shape
-                    )
-
-                    nose_y = self.smooth_value(self.state.nose_y_buffer, raw_nose_y)
+                    pitch = self.smooth_value(self.state.pitch_buffer,
+                                              self.get_head_pitch(landmarks, frame.shape))
 
                     # ===== Eye Tracking =====
                     gaze_x, raw_gaze_y, left_iris_px, right_iris_px = self.get_gaze_direction(landmarks)
@@ -887,7 +875,7 @@ class DoomScrollDetector:
                         cv2.rectangle(frame, (0, 0), (frame.shape[1], 60), (255, 165, 0), -1)
                         cv2.putText(frame, "CALIBRATION: Look at your monitor, press SPACE",
                                     (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 2)
-                        cv2.putText(frame, f"Nose Y: {nose_y:.3f} | Gaze Y: {gaze_y:.3f}", (20, 90),
+                        cv2.putText(frame, f"Head: {pitch:.0f} deg | Gaze Y: {gaze_y:.3f}", (20, 90),
                                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
 
                         self.mp_drawing.draw_landmarks(
@@ -901,16 +889,13 @@ class DoomScrollDetector:
                                              left_iris_px, right_iris_px, eyes_closed)
                     else:
                         # Normal detection mode
-                        tilt_diff = nose_y - self.state.neutral_nose_y
+                        tilt_diff = pitch - self.state.neutral_pitch
                         gaze_diff = gaze_y - self.state.neutral_gaze_y
 
-                        # Combined detection: head looking down OR eyes looking down
-                        head_looking_down = tilt_diff > self.TILT_THRESHOLD
-                        eye_looking_down = gaze_diff > self.GAZE_DOWN_THRESHOLD
-
-                        # More confident if BOTH head and eyes are looking down
-                        # But trigger on either for sensitivity
-                        looking_down = head_looking_down or (eye_looking_down and not eyes_closed)
+                        head_looking_down, eye_looking_down = self.is_looking_down(
+                            tilt_diff, gaze_diff, eyes_closed, phone_in_view
+                        )
+                        looking_down = head_looking_down or eye_looking_down
 
                         self.state.eye_looking_down = eye_looking_down
 
@@ -941,6 +926,7 @@ class DoomScrollDetector:
                     # YOLO detection (high confidence - triggers alone)
                     if self.yolo_model:
                         phone_detected, phone_bbox = self.detect_phone_yolo(frame)
+                    phone_in_view = phone_detected
 
                     # Hand grip detection (only triggers if also looking down)
                     hand_grip_detected = False
@@ -959,7 +945,7 @@ class DoomScrollDetector:
                     self.update_state(looking_down, phone_detected)
 
                     # Draw overlay
-                    frame = self.draw_overlay(frame, nose_y, tilt_diff,
+                    frame = self.draw_overlay(frame, tilt_diff,
                                               phone_detected, phone_bbox,
                                               gaze_y, gaze_diff, eyes_closed)
 
@@ -971,12 +957,12 @@ class DoomScrollDetector:
                     break
                 elif key == ord(' ') and calibration_mode:
                     if face_results.multi_face_landmarks:
-                        self.state.neutral_nose_y = nose_y
+                        self.state.neutral_pitch = pitch
                         self.state.neutral_gaze_y = gaze_y
                         self.state.calibrated = True
                         calibration_mode = False
-                        print(f"Calibrated! Neutral nose Y: {nose_y:.3f}, Gaze Y: {gaze_y:.3f}")
-                        print("Detection started. Looking down OR gaze shift will trigger warnings.")
+                        print(f"Calibrated! Neutral head angle: {pitch:.0f} deg, Gaze Y: {gaze_y:.3f}")
+                        print("Detection started. Leaning back or forward is fine; looking down is not.")
                 elif key == ord('c'):
                     calibration_mode = True
                     self.state = DetectionState()

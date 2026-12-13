@@ -111,7 +111,17 @@ For Apple Silicon Macs, all dependencies have native ARM support.
 2. Position yourself as you normally sit at your computer
 3. Look at your **monitor** (not down)
 4. Press `SPACE` to calibrate
-5. The detector will now alert you when your head drops below this position
+5. The detector will now alert you when your head tips down from this position
+
+### Menu Bar App (macOS)
+
+A small menu bar version with no video window. It needs the Xcode Command Line Tools and the `venv` from [Installation](#installation). The detector needs a MediaPipe version that still has `solutions`; `0.10.21` on Python 3.12 works.
+
+```bash
+make -C menubar run
+```
+
+Click the eye, switch it on, then look at the middle of your screen for about four seconds while it learns how you sit. Use **Add Position** for every other way you sit that's fine (reclined, leaning in, taking notes); they're remembered for each camera. When you're distracted a small viewfinder pops up with what the camera sees, why you're being flagged and how long until a quiet hum starts (it stops when you look up); drag it anywhere, or keep it open from the menu. If you're working on paper, click **I'm writing / reading** on it: a lowered head is then fine until you've looked up for two minutes, but a phone still counts. The eye turns yellow, orange, then red the longer you look down. The camera is only on while the switch is. The app runs the detector from this folder, so rebuild it if you move the folder.
 
 ### Warning Levels
 
@@ -131,20 +141,20 @@ For Apple Silicon Macs, all dependencies have native ARM support.
 Instead of complex 3D pose estimation (which can be jittery), this app uses a simpler and more robust approach:
 
 1. **MediaPipe Face Mesh** detects 468 facial landmarks (+ 10 iris landmarks)
-2. We track the **nose tip Y position** relative to the face
-3. During calibration, we record your "neutral" nose position
-4. When your nose drops below the threshold, you're "looking down"
+2. We measure the **angle of the forehead-to-chin line**, not where your face is in the picture, so reclining or leaning in doesn't count
+3. During calibration, we record your "neutral" head angle
+4. When your head tips down past the threshold, you're "looking down"
 
 ![Head pose detection comparison](demo.jpeg)
 
 ### Eye/Gaze Tracking (NEW in v3)
 
-Eye tracking provides a second layer of detection that's independent of head movement:
+Eye tracking provides a second signal alongside head angle:
 
 1. **MediaPipe Iris Landmarks** (468-477) track pupil position within each eye
 2. We calculate **gaze direction** from iris position relative to eye corners
 3. During calibration, we record your "neutral" gaze (looking at monitor)
-4. When your gaze shifts downward, it's detected even if your head doesn't move
+4. A downward gaze counts when your head is also partly down or a phone is in view
 
 ```
 Eye Tracking Detection Logic:
@@ -208,7 +218,7 @@ Edit these values in `doom_scroll_detector.py` to customize behavior:
 ```python
 class DoomScrollDetector:
     # Head tracking
-    TILT_THRESHOLD = 0.08       # How far nose must drop (0.05 = sensitive, 0.12 = lenient)
+    TILT_THRESHOLD = 15         # Degrees the head must tip down (10 = sensitive, 20 = lenient)
 
     # Eye tracking (NEW)
     GAZE_DOWN_THRESHOLD = 0.15  # How much iris must drop to count as "looking down"
